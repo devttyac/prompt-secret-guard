@@ -1,0 +1,11 @@
+{
+  "prompt-safety-hooks": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -I -B \"$HOME/.local/bin/prompt-secret-guard.py\" --mode agy",
+        "timeout": 15
+      }
+    ]
+  }
+}

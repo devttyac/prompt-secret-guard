@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -B \"$HOME/.local/bin/prompt-secret-guard.py\" --mode codex",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
