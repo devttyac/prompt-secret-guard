@@ -14,7 +14,7 @@
 [![Python 3.7+](https://img.shields.io/badge/python-3.7%2B-3776ab.svg)](#quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#architecture)
 
-[Demo](#above-the-fold-demo) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Residual Risk](#residual-risk-boundaries) · [Contributing](#contributing)
+[Demo](#above-the-fold-demo) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Residual Risk](#residual-risk-boundaries) · [Security](SECURITY.md) · [Contributing](#contributing)
 
 </div>
 
@@ -164,6 +164,8 @@ Allowlisted fixtures and non-secrets masked before scanning: `AKIAIOSFODNN7EXAMP
 - **Structured patterns only:** Detection relies on deterministic rules, checksums, entropy thresholds, and single-layer URL/Base64 decoding. It has `0%` recall on unstructured prose PII, names, addresses, screenshots or images, and multi-layer encoding.
 - **Prompt and clipboard boundary only:** Layer 1 inspects prompt text typed or pasted by the user. It does not inspect files read by agent tools, shell commands executed mid-turn, or indirect prompt-injection payloads arriving via RAG stores, web fetches, and MCP tool responses; pair it with workspace path-deny rules and OS sandboxing.
 - **Developer safety net, not enterprise DLP:** This script provides a lightweight local guardrail for individual workflows and does not replace regulated enterprise DLP, SIEM auditing, or secret rotation controls.
+
+For vulnerability reporting and scope boundaries, read [SECURITY.md](SECURITY.md).
 
 ---
 
