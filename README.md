@@ -1,208 +1,187 @@
-<div align="center">
+# prompt-secret-guard
+
+Block API keys, database credentials, and Singapore NRICs before they leave your prompt—without breaking your OAuth clipboard.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-BE123C.svg?style=flat-square)](LICENSE) [![Python 3.7+](https://img.shields.io/badge/python-3.7%2B-0F766E.svg?style=flat-square)](prompt-secret-guard.py)
+
+[Why](#why-prompt-secret-guard) · [Layer Split](#layer-1-vs-layer-2) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Security](SECURITY.md)
+
+> [!IMPORTANT]
+> **Trust Boundary:** [`prompt-secret-guard.py`](prompt-secret-guard.py) runs locally under `python3 -I -B` (isolated mode, zero environment variables read, zero `.pyc` bytecode written) with a `2 MiB` (`2,097,152`-byte) `stdin` cap. Hook modes fail closed on malformed payloads and emit rule IDs only—never matched secrets—while OAuth and password-manager clipboards stay untouched until you invoke redaction.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
-  <img alt="prompt-secret-guard banner illustrating Layer 1 pre-prompt hook gate for Claude, Codex, and Antigravity and Layer 2 macOS Shortcuts Sanitized Paste (--mode redact) powered by 13 stdlib detection rules" src="assets/hero-light.svg" width="800">
+  <img alt="prompt-secret-guard 5-tier inspection funnel inside an isolated python3 -I -B gate (2 MiB stdin cap, zero env vars) branching into Layer 1 fail-closed pre-prompt hooks and Layer 2 explicit --mode redact stdout sanitization" src="assets/hero-light.svg" width="840">
 </picture>
 
-# prompt-secret-guard
+## Why prompt-secret-guard?
 
-**A zero-dependency Python guard that blocks API keys, private keys, NRICs, and credit cards before they reach AI coding assistants.** Built for engineers using Claude Code, Codex, and Antigravity. It pairs automated pre-prompt hooks with an on-demand macOS clipboard redactor so normal banking and password-manager pastes stay untouched.
+Developers regularly paste terminal logs, `.env` snippets, stack traces, and customer records into AI coding assistants. Always-on background clipboard scrubbers inspect every `Cmd+C` and `Cmd+V` globally, breaking legitimate OAuth logins, banking portals, and password-manager workflows.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.7+](https://img.shields.io/badge/python-3.7%2B-3776ab.svg)](#quick-start)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen.svg)](#architecture)
+`prompt-secret-guard` replaces global clipboard surveillance with two explicit boundaries. Automated pre-prompt hooks block risky submissions inside your AI harness, and an on-demand CLI redactor scrubs pasted text only when you run it.
 
-[Demo](#above-the-fold-demo) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Residual Risk](#residual-risk-boundaries) · [Security](SECURITY.md) · [Contributing](#contributing)
+## Layer 1 vs. Layer 2
 
-</div>
-
----
-
-## Above-the-Fold Demo
-
-![Terminal demo showing prompt-secret-guard redacting synthetic secrets, blocking Claude and Antigravity hook payloads, and passing the unit test suite](assets/demo.gif)
-
-Reproduce locally with [Charmbracelet VHS](https://github.com/charmbracelet/vhs): `vhs assets/demo.tape`.
-
----
+| Layer 1: Pre-Prompt Hook Gate (`--mode claude \| codex \| agy`) | Layer 2: Explicit Text Redactor (`--mode redact`) |
+|---|---|
+| Intercepts prompts inside your AI coding harness before text leaves your machine. | Runs only when you trigger a shell pipe or macOS Shortcut (`Sanitized Paste`). |
+| Halts submission and reports rule IDs (`AWS_ACCESS_KEY`, `SG_NRIC_FIN`) so you stay in control. | Replaces matched spans in place with `[REDACTED:<RULE_ID>]` and preserves clean text. |
+| Leaves browser OAuth tokens, banking sessions, and password-manager clipboards untouched. | Strips secrets from logs, config snippets, or customer records before you paste anywhere. |
 
 ## Quick Start
 
-Install the standalone script, wire your AI assistant hook or macOS Shortcut, and verify locally:
+1. **Install the single-file guard locally:**
 
 ```bash
-# 1. Install the standalone executable to ~/.local/bin
 mkdir -p "$HOME/.local/bin" && install -m 755 prompt-secret-guard.py "$HOME/.local/bin/prompt-secret-guard.py"
+```
 
-# 2. Test on-demand redaction against synthetic values
+2. **Wire a harness hook or verify hook blocking directly:**
+
+Copy the matching hook configuration from [examples/claude-settings.json](examples/claude-settings.json), [examples/codex-hooks.json](examples/codex-hooks.json), or [examples/antigravity-hooks.json](examples/antigravity-hooks.json) (each runs `python3 -I -B` with a 15-second timeout), or test `--mode claude` from a shell:
+
+```bash
+printf '{"prompt":"Check S1234567D"}' | python3 -I -B "$HOME/.local/bin/prompt-secret-guard.py" --mode claude
+```
+
+Expected result: exit code `2` and `Blocked by prompt-secret-guard: [SG_NRIC_FIN]. Remove or redact sensitive values before resubmitting.` on `stderr`.
+
+3. **Test on-demand redaction:**
+
+```bash
 printf 'NRIC S1234567D | Card 4111-1111-1111-1111\n' | "$HOME/.local/bin/prompt-secret-guard.py" --mode redact
-
-# 3. Run the unit and CLI-contract suite
-python3 -m unittest test_prompt_secret_guard.py
 ```
 
 Expected output:
 
 ```text
 NRIC [REDACTED:SG_NRIC_FIN] | Card [REDACTED:CREDIT_CARD]
-..............
-----------------------------------------------------------------------
-Ran 14 tests
-
-OK
 ```
 
-Copy the matching hook configuration from [examples/claude-settings.json](examples/claude-settings.json), [examples/codex-hooks.json](examples/codex-hooks.json), or [examples/antigravity-hooks.json](examples/antigravity-hooks.json) into your harness settings to activate Layer 1 protection.
-
----
-
-## Why prompt-secret-guard?
-
-Developers frequently paste terminal logs, `.env` snippets, and stack traces into AI coding tools. Always-on clipboard scrubbers break legitimate OAuth logins, banking sessions, and password-manager `Cmd+C`/`Cmd+V` workflows. `prompt-secret-guard` isolates secret inspection to AI prompt submissions and an explicit redaction hotkey while reading zero environment variables and requiring zero external packages.
-
----
-
-## Key Features
-
-| Feature | What It Does | Why It Matters |
-|---|---|---|
-| **Layer 1 Prompt Hooks** | Blocks matching prompts in Claude Code, Codex CLI/Desktop, and Antigravity CLI/Desktop | Stops accidental credential transmission before inference |
-| **Layer 2 Sanitized Paste** | Redacts clipboard text in place on demand via `--mode redact` | Preserves normal banking and password-manager `Cmd+C`/`Cmd+V` flows |
-| **13 Structured Rules** | Detects cloud keys, JWTs, PEM blocks, DB URIs, entropy assignments, SG NRIC/FINs, and cards | Validates checksums (Mod-11, Luhn + IIN) to cut noise |
-| **False-Positive Masking** | Masks official AWS/Stripe test fixtures, UUIDs, Git SHAs, and SRI hashes at exact offsets | Avoids blocking documentation examples and dependency lockfiles |
-| **Single-Layer Decode & Normalization** | Strips invisible Unicode format chars + NFKC, decodes URL-encoded strings and Base64/base64url blobs (`>= 24` chars) | Catches lightly obfuscated credentials and invisible-character smuggling |
-| **Zero Secret Echo** | Emits only rule IDs on `stderr` or JSON responses | Prevents diagnostic logs from leaking matched credentials |
-
----
+<p>
+  <img src="assets/demo.gif" alt="Terminal demo showing prompt-secret-guard redacting a synthetic Singapore NRIC and Visa card, passing an allowlisted AWS example key, blocking prompts in claude and agy hook modes, and running the stdlib unittest suite" width="840">
+</p>
 
 ## Architecture
 
 ```mermaid
-graph LR
-  accDescr: Two-layer architecture showing Layer 1 pre-prompt hooks for Claude, Codex, and Antigravity plus Layer 2 macOS Shortcuts clipboard redaction feeding the shared 13-rule Python detection engine.
-  Prompt["AI Prompt Input"] --> Hook["Layer 1: Hook Gate"]
-  Clipboard["macOS Clipboard"] --> Shortcut["Layer 2: Sanitized Paste"]
-  Hook --> Engine["13-Rule Python Engine"]
-  Shortcut --> Engine
-  Engine -->|"claude / codex hit"| Exit2["Exit 2, Rule IDs"]
-  Engine -->|"agy hit"| Proto["Exit 0, Terminate JSON"]
-  Engine -->|"--mode redact"| Redact["Stdout Redacted Text"]
-  Engine -->|"no match"| Pass["Pass Unchanged"]
+sequenceDiagram
+  accTitle: prompt-secret-guard Execution and Dual-Exit Flow
+  accDescr: User or AI harness pipes up to 2 MiB of stdin into isolated python3 -I -B prompt-secret-guard.py, which runs the 5-tier inspection funnel and branches by mode to allow, fail-closed block with rule IDs only, debounce repeat agy invocations, or emit redacted stdout.
+  participant Caller as User / AI Harness
+  participant Guard as prompt-secret-guard.py -I -B
+  Caller->>Guard: Pipe stdin (2 MiB cap, zero env vars)
+  Guard->>Guard: Run 5-Tier Inspection Funnel
+  alt Clean Prompt (no findings)
+    Guard-->>Caller: claude/codex: exit 0 | agy: {} (exit 0)
+  else claude / codex Match (or > 2 MiB / malformed)
+    Guard-->>Caller: stderr rule IDs only (exit 2, fail-closed)
+  else agy Match (invocationNum == 0)
+    Guard-->>Caller: stdout terminationBehavior "terminate" JSON (exit 0)
+  else agy Repeat Turn (invocationNum > 0 debounce)
+    Guard-->>Caller: stdout {} (exit 0, skip re-scan)
+  else --mode redact (explicit Shortcut / CLI)
+    Guard-->>Caller: stdout [REDACTED:<RULE_ID>] (exit 0)
+  end
 ```
 
-*Two-layer secret protection: automated pre-prompt hook gates (`--mode claude`, `--mode codex`, `--mode agy`) and on-demand macOS Shortcuts clipboard redaction (`--mode redact`) share the same 13-rule stdlib detection engine.*
+[`prompt-secret-guard.py`](prompt-secret-guard.py) uses only the Python 3.7+ standard library and routes every input through a 5-tier inspection funnel before applying mode-specific output rules:
 
-### Layer 1: Pre-Prompt Blocking Hooks
-
-`prompt-secret-guard.py` executes with `#!/usr/bin/env -S python3 -I -B` (isolated mode, no `.pyc` writes) and reads no environment variables:
-
-1. **Claude Code (`--mode claude`, default) and Codex (`--mode codex`):** Read `{"prompt": "..."}` from `stdin` (capped at `2 MiB`). Return exit code `0` when clean or empty, or exit code `2` with rule/error IDs on `stderr` on secret matches, malformed JSON/types (`[MALFORMED_PAYLOAD]`), internal errors, or oversized inputs (`[INPUT_TOO_LARGE]`).
-2. **Antigravity (`--mode agy`):** Read `{"invocationNum": 0, "lastUserInput": "..."}` from `stdin` (capped at `2 MiB`). Debounce follow-up turns when `invocationNum` is a non-boolean integer `> 0` (after validating `lastUserInput` type). Always exit `0` and write `{}` when clean, or protojson `terminationBehavior: "terminate"` on a secret match, malformed/non-UTF-8 payload, or oversized input, because Antigravity treats non-zero `PreInvocation` exits as fail-open.
-
-### Layer 2: On-Demand macOS Shortcuts `Sanitized Paste`
-
-For terminal sessions or web chat boxes without hook support, trigger `--mode redact` through an explicit macOS Shortcut hotkey (`^⌥⌘V` in the example setup). Because redaction runs only on that dedicated shortcut, standard `Cmd+C`/`Cmd+V` clipboard operations for banking portals and password managers remain untouched.
-
-1. Follow Apple's [Create a custom shortcut on Mac](https://support.apple.com/guide/shortcuts-mac/create-a-custom-shortcut-apdc0bf51608/mac) guide to add **Get clipboard**, **Run Shell Script** (`"$HOME/.local/bin/prompt-secret-guard.py" --mode redact` with clipboard input), **Copy to clipboard**, and **Show notification**.
-2. Follow Apple's [Run a shortcut while working on your Mac](https://support.apple.com/guide/shortcuts-mac/run-a-shortcut-while-working-on-your-mac-apdff484ba33/mac) guide to enable **Services Menu** / **Quick Action** and assign a keyboard shortcut.
-
-> Note: The screenshots below show an earlier local hook path (`"$HOME/<vault>/.claude/hooks/prompt-secret-guard.py"`). Use `"$HOME/.local/bin/prompt-secret-guard.py"` when following the Quick Start install command.
+- **Fail-closed hook enforcement (`claude` and `codex`):** Reads up to `2 MiB` (`2,097,152` bytes) from `stdin` with strict UTF-8 decoding (`errors="strict"`). Oversized inputs (`INPUT_TOO_LARGE`), invalid UTF-8, malformed JSON, non-object payloads, non-string `prompt` fields (`MALFORMED_PAYLOAD`), and internal exceptions (`INTERNAL_ERROR`) exit `2` and write rule IDs to `stderr`. Missing or empty `prompt` values pass with exit `0`.
+- **Antigravity termination and debounce (`agy`):** Always exits `0` because Antigravity treats non-zero `PreInvocation` exit codes as fail-open. On rule hits, invalid UTF-8, malformed payloads, wrong `lastUserInput` types, or inputs over `2 MiB`, it writes `{"injectSteps": [{"errorMessage": {"userMessage": "..."}}], "terminationBehavior": "terminate"}` to `stdout`. Missing or empty `lastUserInput` values return `{}`. When `invocationNum` is a non-boolean `int > 0`, `--mode agy` returns `{}` immediately to debounce follow-up agent turns after the initial user prompt check.
+- **Explicit redaction nuances (`redact`):** Decodes `stdin` with `errors="replace"` (substituting invalid byte sequences rather than failing), exits `2` with `[INPUT_TOO_LARGE]` on `stderr` only if `stdin` exceeds `2 MiB`, and prints sanitized text to `stdout` with exit `0`. When a URL-encoded finding triggers redaction, `--mode redact` applies `urllib.parse.unquote` across the input string before replacing matched spans, which also unescapes unrelated `%XX` sequences in the same payload.
 
 <details>
-<summary>macOS Shortcut setup screenshots (Sanitized Paste workflow &amp; details)</summary>
+<summary>13 Detection Rules, Normalization &amp; Allowlists</summary>
 
-| Actions Workflow | Shortcut Details &amp; Hotkey |
+The inspection engine evaluates input in five sequential tiers:
+
+1. **Unicode normalization and single-layer decoding:** Applies NFKC normalization while stripping soft hyphens (`U+00AD`), variation selectors (`U+FE00`–`U+FE0F`), and Unicode `Cf` invisible format characters, mapping findings back to original character offsets. Scans standalone single-layer Base64 and Base64URL tokens (`>= 24` characters) and performs a single `urllib.parse.unquote` pass to catch URL-encoded secrets.
+2. **Fixture allowlist masking:** Replaces documented test fixtures (`AKIAIOSFODNN7EXAMPLE`, `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`, `sk_test_*` / `pk_test_*` with `>= 10` trailing characters, `EXAMPLE_KEY`, `YOUR_API_KEY`, and `REPLACE_ME`) with equal-length spaces before scanning.
+3. **Direct token, PEM, and database URI rules:** Runs 8 compiled prefix/format rules, a linear-time PEM scanner (closed blocks or unclosed headers followed by up to `16,384` characters and `>= 20` Base64-like body characters, allowing `Proc-Type:` / `DEK-INFO:` headers), and database connection URI detection (`postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp`, `amqps`). Database URIs exempt common placeholder passwords (`password`, `changeme`, `placeholder`, `redacted`, `****`, `xxxx`, etc.), `<...>`, `${...}`, and uppercase `$ENV_VAR` references; lowercase `$var` is not exempted.
+4. **Non-secret entropy masking and keyword-gated entropy:** Masks UUIDs, 64-char and 40-char hex strings, and SRI hashes (`sha256-`, `sha384-`, `sha512-`) before scanning `GENERIC_SECRET_ASSIGNMENT` (`api_key`, `secret_key`, `access_token`, `auth_token`, `client_secret`, `private_key`, or `bearer` paired with a value `>= 16` characters and Shannon entropy `>= 3.5` bits/char).
+5. **Algorithmic PII and payment card validators:** Validates `SG_NRIC_FIN` (`S`, `T`, `F`, `G`, `M` prefixes) with ICA Mod-11 weights and lookup tables, and validates `CREDIT_CARD` candidates (13–19 digits with optional spaces or hyphens) against card IIN prefix/length rules and the Luhn check.
+
+| Rule ID | Target Pattern / Validator |
 |---|---|
-| ![macOS Shortcuts Sanitized Paste workflow showing Get clipboard, Run Shell Script with prompt-secret-guard.py --mode redact, Copy Shell Script Result to clipboard, and Show notification](assets/macos-shortcut-sanitized-paste-actions.jpg) | ![macOS Shortcuts Details inspector for Sanitized Paste showing Quick Action, Services Menu, Control-Option-Command-V shortcut, and Clipboard, Notification, and Shell permissions](assets/macos-shortcut-sanitized-paste-details.jpg) |
-| *Actions flow: reads clipboard stdin, pipes through `--mode redact`, and writes sanitized text back to the clipboard.* | *Inspector settings: bound to `^⌥⌘V` as a Quick Action with Clipboard, Notification, and Shell access enabled.* |
+| `AWS_ACCESS_KEY` | `AKIA` / `ASIA` + 16 uppercase alphanumeric characters |
+| `GITHUB_TOKEN` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` (`>= 36` chars) or `github_pat_` (`>= 22` chars) |
+| `ANTHROPIC_API_KEY` | `sk-ant-` (optional `apiNN-`) + `>= 20` token characters |
+| `OPENAI_API_KEY` | `sk-` (excluding `sk-ant-`, optional `proj-` or `svcacct-`) + `>= 32` token characters |
+| `STRIPE_LIVE_KEY` | `sk_live_` or `rk_live_` + `>= 16` alphanumeric characters |
+| `GOOGLE_API_KEY` | `AIza` + 35 URL-safe characters |
+| `SLACK_TOKEN` | `xox[baprs]-` + `>= 10` alphanumeric/hyphen characters |
+| `JWT_TOKEN` | Three dot-separated Base64URL segments starting with `eyJ...eyJ...` |
+| `PRIVATE_KEY_BLOCK` | `-----BEGIN ... PRIVATE KEY-----` (closed block or unclosed up to `16,384` chars) |
+| `DB_CONNECTION_URI` | `user:password@host` across Postgres, MySQL, MariaDB, MongoDB, Redis, and AMQP URIs |
+| `GENERIC_SECRET_ASSIGNMENT` | Secret/token/bearer keyword + `>= 16`-char value with entropy `>= 3.5` bits/char |
+| `SG_NRIC_FIN` | Singapore `S/T/F/G/M` 9-character ID passing ICA Mod-11 checksum |
+| `CREDIT_CARD` | 13–19 digit PAN passing IIN prefix/length rules and Luhn checksum |
 
 </details>
 
 <details>
-<summary>CLI modes, hook payloads, and example config snippets</summary>
+<summary>Layer 2: macOS Sanitized Paste Shortcut</summary>
 
-| Mode | Input (`stdin`, `<= 2 MiB`) | Clean Result | Match / Error Result | Example Config |
-|---|---|---|---|---|
-| `--mode claude` (default) | `{"prompt": "..."}` | Exit `0`, empty output | Exit `2`, rule/error IDs on `stderr` | [claude-settings.json](examples/claude-settings.json) |
-| `--mode codex` | `{"prompt": "..."}` | Exit `0`, empty output | Exit `2`, rule/error IDs on `stderr` | [codex-hooks.json](examples/codex-hooks.json) |
-| `--mode agy` | `{"invocationNum": 0, "lastUserInput": "..."}` | Exit `0`, `{}` on `stdout` | Exit `0`, `terminationBehavior: "terminate"` JSON | [antigravity-hooks.json](examples/antigravity-hooks.json) |
-| `--mode redact` | Raw UTF-8 text | Exit `0`, unchanged `stdout` | Exit `0`, `[REDACTED:<RULE_ID>]` replacements (`exit 2` if `> 2 MiB`) | macOS Shortcut |
+Pair `--mode redact` with a macOS Shortcut named `Sanitized Paste` to scrub sensitive strings from your clipboard only when you invoke the shortcut:
 
-</details>
+1. Read the clipboard (`pbpaste` or Shortcut Clipboard input).
+2. Pipe the text to `"/Users/<you>/.local/bin/prompt-secret-guard.py" --mode redact` (or `"$HOME/.local/bin/prompt-secret-guard.py" --mode redact`).
+3. Write the sanitized `stdout` back to the clipboard (or paste directly into your target window).
 
-<details>
-<summary>All 13 detection rules, validators, and false-positive allowlists</summary>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/macos-shortcut-sanitized-paste-actions.jpg" alt="macOS Shortcuts Sanitized Paste workflow reading clipboard, running python3 -I -B prompt-secret-guard.py --mode redact via zsh stdin, copying the sanitized result back to the clipboard, and showing a notification" width="100%">
+      <br>
+      <strong>1. Shortcut Actions:</strong> Pipes clipboard via <code>zsh</code> stdin into <code>--mode redact</code> and writes sanitized text back.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/macos-shortcut-sanitized-paste-details.jpg" alt="macOS Shortcuts Sanitized Paste details panel showing Quick Action, Services Menu, Spotlight visibility, keyboard shortcut Control-Option-Command-V, and Clipboard, Notification, and Shell permissions" width="100%">
+      <br>
+      <strong>2. Details &amp; Hotkey:</strong> Enable <em>Use as Quick Action</em>, bind <code>^⌥⌘V</code>, and allow Clipboard + Shell access.
+    </td>
+  </tr>
+</table>
 
-| Rule ID | Target Pattern / Validation |
-|---|---|
-| `AWS_ACCESS_KEY` | `AKIA` / `ASIA` + 16 alphanumeric uppercase chars |
-| `GITHUB_TOKEN` | `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` (`>= 36` chars) or `github_pat_` (`>= 22` chars) |
-| `ANTHROPIC_API_KEY` | `sk-ant-` (optional `api\d{2}-`) + `>= 20` token chars |
-| `OPENAI_API_KEY` | `sk-` (excluding `sk-ant-`, optional `proj-`/`svcacct-`) + `>= 32` token chars |
-| `STRIPE_LIVE_KEY` | `sk_live_` / `rk_live_` + `>= 16` chars (`sk_test_`/`pk_test_` masked) |
-| `GOOGLE_API_KEY` | `AIza` + 35 URL-safe chars |
-| `SLACK_TOKEN` | `xox[baprs]-` + `>= 10` chars |
-| `JWT_TOKEN` | Three `eyJ...` Base64URL segments (`>= 10` chars each) |
-| `PRIVATE_KEY_BLOCK` | Linear-time `_scan_pem_blocks` for closed PEM keys or unclosed headers (including `Proc-Type:`/`DEK-Info:`) with `>= 20` base64 chars |
-| `DB_CONNECTION_URI` | `postgres`/`mysql`/`mariadb`/`mongodb`/`redis`/`amqp` URIs with non-placeholder passwords |
-| `GENERIC_SECRET_ASSIGNMENT` | Secret keyword assignment or `Bearer` token (`>= 16` chars) with Shannon entropy `>= 3.5` |
-| `SG_NRIC_FIN` | `S`/`T`/`F`/`G`/`M` + 7 digits + ICA Mod-11 check letter |
-| `CREDIT_CARD` | 13–19 digits passing IIN prefix range (Visa, Mastercard, Amex, JCB, Discover/UnionPay) and Luhn check |
-
-Allowlisted fixtures and non-secrets masked before scanning: `AKIAIOSFODNN7EXAMPLE`, `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`, `sk_test_`/`pk_test_`, `EXAMPLE_KEY`, `YOUR_API_KEY`, `REPLACE_ME`, UUIDs, 40-char and 64-char hex hashes (including hex values assigned to generic keywords), and SRI `sha256`/`sha384`/`sha512` hashes. Hook modes require strict UTF-8 JSON and fail closed on invalid UTF-8 (`[MALFORMED_PAYLOAD]`).
+*Note: The macOS Shortcuts screenshots show the older `$HOME/<vault>/.claude/hooks/prompt-secret-guard.py` path inside **Run Shell Script**; substitute `$HOME/.local/bin/prompt-secret-guard.py` when configuring your own Shortcut.*
 
 </details>
 
----
+<details id="residual-risk-boundaries">
+<summary>Trust Boundaries &amp; Known Limitations</summary>
 
-## Residual-Risk Boundaries
+### Residual Risk Boundaries
 
-`prompt-secret-guard` reduces accidental prompt leakage; it does not eliminate all data-exposure paths:
+`prompt-secret-guard` is a deterministic pre-prompt CLI guard and redactor. It does not detect or prevent the following:
 
-- **Structured patterns only:** Detection relies on deterministic rules, checksums, entropy thresholds, and single-layer URL/Base64 decoding. It has `0%` recall on unstructured prose PII, names, addresses, screenshots or images, and multi-layer encoding.
-- **Prompt and clipboard boundary only:** Layer 1 inspects prompt text typed or pasted by the user. It does not inspect files read by agent tools, shell commands executed mid-turn, or indirect prompt-injection payloads arriving via RAG stores, web fetches, and MCP tool responses; pair it with workspace path-deny rules and OS sandboxing.
-- **Developer safety net, not enterprise DLP:** This script provides a lightweight local guardrail for individual workflows and does not replace regulated enterprise DLP, SIEM auditing, or secret rotation controls.
-
-For vulnerability reporting and scope boundaries, read [SECURITY.md](SECURITY.md).
-
----
-
-## Verification
-
-Run the standard-library suite covering all 13 rules, Mod-11 NRIC series, Luhn/IIN checks, allowlists, Unicode normalization, Base64/base64url/URL redaction edge cases, fail-closed payload checks, size caps, and CLI contracts:
-
-```bash
-python3 -m unittest test_prompt_secret_guard.py
-```
-
----
-
-## FAQ
-
-<details>
-<summary>Why does --mode agy exit with status 0 even when blocking a prompt?</summary>
-
-Antigravity treats non-zero `PreInvocation` hook exit codes as fail-open and lets the prompt proceed. `--mode agy` always exits `0` and emits JSON containing `"terminationBehavior": "terminate"` on secret matches or malformed payloads so blocking remains fail-closed.
+- **Unstructured prose PII:** Names, street addresses, free-text financial notes, or arbitrary sensitive prose outside structured formats.
+- **Unlisted low-entropy or unlabelled secrets:** Provider tokens outside the 13 rules that lack a matching `GENERIC_SECRET_ASSIGNMENT` keyword (`api_key`, `secret_key`, `access_token`, `auth_token`, `client_secret`, `private_key`, `bearer`), are shorter than `16` characters, or measure below `3.5` bits/char Shannon entropy.
+- **Images and binary payloads:** Screenshots, PDFs, or image attachments pasted into multimodal prompts.
+- **Multi-layer encodings:** Double-encoded payloads such as `Base64(Base64(...))` or `URL(URL(...))`; only single-layer Base64/Base64URL and single-layer URL decoding are evaluated.
+- **Mid-turn tool reads:** Sensitive files, shell output, RAG snippets, web fetches, or MCP tool responses read by an agent after prompt submission; pair this guard with workspace path-deny rules and OS sandboxes.
+- **Masked hex digests:** Raw 40-char and 64-char hex strings are masked to prevent Git commit SHA and SHA-256 false positives.
 
 </details>
 
-<details>
-<summary>Why does the script leave official AWS or Stripe test tokens untouched?</summary>
+## Security
 
-Before scanning, `_mask_patterns` replaces official documentation fixtures (`AKIAIOSFODNN7EXAMPLE`, `sk_test_`/`pk_test_`), UUIDs, Git commit SHAs, and SRI integrity hashes with equal-length spaces. Character offsets remain exact for `--mode redact` while avoiding false blocks.
-
-</details>
-
----
+See [SECURITY.md](SECURITY.md) for supported versions, in-scope security issues, documented out-of-scope boundaries, and private vulnerability reporting instructions. Submit reproduction steps using **synthetic or dummy data only**—never include real API keys, tokens, Singapore NRIC/FINs, or payment card numbers.
 
 ## Contributing
 
-1. Fork the repository and create a feature branch (`git checkout -b feat/your-change`).
-2. Run the verification suite (`python3 -m unittest test_prompt_secret_guard.py`) with all tests passing.
-3. Open a pull request describing the rule or mode change and observed test output.
+1. Fork the repository and create a topic branch.
+2. Run the unit and CLI-contract test suite (14 tests) using synthetic fixtures only:
+
+```bash
+python3 -m unittest test_prompt_secret_guard.py -v
+```
+
+3. Open a pull request describing the change and verified test output.
 
 ## License
 
 Released under the [MIT License](LICENSE).
+
+<!-- readme-craft:style=blueprint-spec palette=carbon-crimson layout=left-aligned-layer-stack diagram=monochromatic-layer-stack -->
